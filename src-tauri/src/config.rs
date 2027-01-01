@@ -12,6 +12,8 @@ pub struct Config {
     pub show_grid: bool,
     pub reserve_app_bar: bool,
     pub modules: Modules,
+    pub launcher_enabled: bool,
+    pub launcher_hotkey: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -42,6 +44,8 @@ impl Default for Config {
             show_grid: false,
             reserve_app_bar: true,
             modules: Modules::default(),
+            launcher_enabled: true,
+            launcher_hotkey: "Alt+Space".into(),
         }
     }
 }
@@ -59,6 +63,7 @@ impl Config {
         if !(1..=3).contains(&self.matrix_density) {
             return Err("matrixDensity: 1, 2 или 3".into());
         }
+        crate::launcher::hotkey(&self.launcher_hotkey)?;
         let mut seen = HashSet::new();
         for id in self
             .modules
@@ -128,6 +133,17 @@ pub fn write(path: &std::path::Path, config: &Config) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_defaults_and_validation_are_backward_compatible() {
+        let old = Config::parse(br#"{}"#).unwrap();
+        assert!(old.launcher_enabled);
+        assert_eq!(old.launcher_hotkey, "Alt+Space");
+        assert!(
+            Config::parse(br#"{"launcherEnabled":false,"launcherHotkey":"Ctrl+Shift+F12"}"#)
+                .is_ok()
+        );
+        assert!(Config::parse(br#"{"launcherHotkey":"Space"}"#).is_err());
+    }
     #[test]
     fn rejects_unreachable_controls_and_invalid_layout() {
         let mut c = Config::default();

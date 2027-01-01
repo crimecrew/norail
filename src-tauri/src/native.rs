@@ -1,8 +1,9 @@
 use crate::config::Config;
 use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
-    OnceLock,
+    Mutex, OnceLock,
 };
+use std::time::Instant;
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize};
 use windows::{
     core::w,
@@ -18,12 +19,22 @@ use windows::{
                 MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
             },
         },
-        UI::{Shell::*, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{
+                RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
+            },
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
 };
 static BAR: AtomicUsize = AtomicUsize::new(0);
 static CONTROLS: AtomicUsize = AtomicUsize::new(0);
 static MENU: AtomicUsize = AtomicUsize::new(0);
+static LAUNCHER: AtomicUsize = AtomicUsize::new(0);
+static LAUNCHER_VISIBLE: AtomicBool = AtomicBool::new(false);
+static LAUNCHER_OPENED: Mutex<Option<Instant>> = Mutex::new(None);
+static HOTKEY: Mutex<Option<(i32, u32, u32)>> = Mutex::new(None);
 static ABOUT: AtomicUsize = AtomicUsize::new(0);
 static BAR_VISIBLE: AtomicBool = AtomicBool::new(false);
 static CONTROLS_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -44,6 +55,7 @@ fn visible_state(role: usize) -> &'static AtomicBool {
         1 => &BAR_VISIBLE,
         2 => &MENU_VISIBLE,
         3 => &ABOUT_VISIBLE,
+        4 => &LAUNCHER_VISIBLE,
         _ => &CONTROLS_VISIBLE,
     }
 }
@@ -78,6 +90,24 @@ unsafe extern "system" fn outside_click(code: i32, wp: WPARAM, lp: LPARAM) -> LR
             });
         if !inside {
             hide_menu();
+        }
+    }
+    if code >= 0
+        && LAUNCHER_VISIBLE.load(Ordering::SeqCst)
+        && matches!(
+            wp.0 as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        )
+    {
+        let point = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
+        let mut rc = RECT::default();
+        if GetWindowRect(HWND(launcher_handle()), &mut rc).is_ok()
+            && !(point.x >= rc.left
+                && point.x < rc.right
+                && point.y >= rc.top
+                && point.y < rc.bottom)
+        {
+            hide_launcher();
         }
     }
     CallNextHookEx(None, code, wp, lp)
@@ -178,8 +208,22 @@ unsafe extern "system" fn subclass(
         }
         return result;
     }
-    if matches!(is_bar, 2 | 3) && msg == WM_SIZE {
+    if matches!(is_bar, 2 | 3 | 4) && msg == WM_SIZE {
         round_window(hwnd);
+    }
+    if is_bar == 1 && msg == WM_HOTKEY {
+        let registered = HOTKEY
+            .lock()
+            .unwrap()
+            .is_some_and(|(id, _, _)| wp.0 == id as usize);
+        if registered {
+            if let Some(app) = APP.get() {
+                if let Err(error) = toggle_launcher(app) {
+                    crate::report(app, error);
+                }
+            }
+            return LRESULT(0);
+        }
     }
     if is_bar != 1 {
         return DefSubclassProc(hwnd, msg, wp, lp);
@@ -205,7 +249,13 @@ unsafe extern "system" fn subclass(
 pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
     let _ = APP.set(app.clone());
     unsafe {
-        for (label, role) in [("bar", 1), ("controls", 0), ("menu", 2), ("about", 3)] {
+        for (label, role) in [
+            ("bar", 1),
+            ("controls", 0),
+            ("menu", 2),
+            ("about", 3),
+            ("launcher", 4),
+        ] {
             let window = app.get_webview_window(label).ok_or("Окно не найдено")?;
             let raw = window.hwnd().map_err(|e| e.to_string())?;
             let hwnd = HWND(raw.0);
@@ -223,6 +273,7 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
                 0 => CONTROLS.store(hwnd.0 as usize, Ordering::SeqCst),
                 2 => MENU.store(hwnd.0 as usize, Ordering::SeqCst),
                 3 => ABOUT.store(hwnd.0 as usize, Ordering::SeqCst),
+                4 => LAUNCHER.store(hwnd.0 as usize, Ordering::SeqCst),
                 _ => {}
             }
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -281,7 +332,9 @@ pub fn apply(app: &tauri::AppHandle, config: &Config) -> Result<(), String> {
         position(REGISTERED.load(Ordering::SeqCst));
         place_popup(app, config)?;
         place_menu(app)?;
-        for slot in [&MENU, &ABOUT] {
+        place_launcher(app)?;
+        apply_hotkey(config)?;
+        for slot in [&MENU, &ABOUT, &LAUNCHER] {
             round_window(HWND(slot.load(Ordering::SeqCst) as *mut _));
         }
         Ok(())
@@ -451,6 +504,7 @@ pub fn refresh_visibility() -> Result<(), String> {
         }
     }
     let _guard = Guard;
+    launcher_focus_lost();
     let hidden = crate::fullscreen::foreground_covers_bar();
     let changed = FULLSCREEN_HIDDEN.swap(hidden, Ordering::SeqCst) != hidden;
     if hidden
@@ -458,11 +512,13 @@ pub fn refresh_visibility() -> Result<(), String> {
             || BAR_VISIBLE.load(Ordering::SeqCst)
             || CONTROLS_VISIBLE.load(Ordering::SeqCst)
             || MENU_VISIBLE.load(Ordering::SeqCst)
-            || ABOUT_VISIBLE.load(Ordering::SeqCst))
+            || ABOUT_VISIBLE.load(Ordering::SeqCst)
+            || LAUNCHER_VISIBLE.load(Ordering::SeqCst))
     {
         hide_controls();
         hide_menu();
         hide_about();
+        hide_launcher();
         set_visibility(&BAR, &BAR_VISIBLE, false)?;
     }
     let reservation_changed = sync_appbar(RESERVE_REQUESTED.load(Ordering::SeqCst) && !hidden)?;
@@ -510,6 +566,11 @@ pub fn place_popup(app: &tauri::AppHandle, config: &Config) -> Result<(), String
 }
 pub fn cleanup() {
     crate::fullscreen::cleanup();
+    if let Some((id, _, _)) = HOTKEY.lock().unwrap().take() {
+        unsafe {
+            let _ = UnregisterHotKey(Some(HWND(BAR.load(Ordering::SeqCst) as *mut _)), id);
+        }
+    }
     unsafe {
         let hook = MOUSE_HOOK.swap(0, Ordering::SeqCst);
         if hook != 0 {
@@ -525,11 +586,139 @@ pub fn cleanup() {
         }
     }
 }
-pub fn handles(app: &tauri::AppHandle) -> [usize; 4] {
-    ["bar", "controls", "menu", "about"].map(|label| {
+pub fn handles(app: &tauri::AppHandle) -> [usize; 5] {
+    ["bar", "controls", "menu", "about", "launcher"].map(|label| {
         app.get_webview_window(label)
             .and_then(|w| w.hwnd().ok())
             .map(|h| h.0 as usize)
             .unwrap_or(0)
     })
+}
+pub fn launcher_handle() -> *mut std::ffi::c_void {
+    LAUNCHER.load(Ordering::SeqCst) as *mut _
+}
+pub fn hide_launcher() {
+    let _ = set_visibility(&LAUNCHER, &LAUNCHER_VISIBLE, false);
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to("launcher", "launcher-closed", ());
+    }
+}
+pub fn launcher_focus_lost() {
+    if !LAUNCHER_VISIBLE.load(Ordering::SeqCst) {
+        return;
+    }
+    if LAUNCHER_OPENED
+        .lock()
+        .unwrap()
+        .is_some_and(|t| t.elapsed().as_millis() < 200)
+    {
+        return;
+    }
+    unsafe {
+        let hwnd = HWND(launcher_handle());
+        let foreground = GetForegroundWindow();
+        if foreground != hwnd && GetAncestor(foreground, GA_ROOT) != hwnd {
+            hide_launcher();
+        }
+    }
+}
+fn apply_hotkey(config: &Config) -> Result<(), String> {
+    let mut current = HOTKEY.lock().unwrap();
+    let hwnd = Some(HWND(BAR.load(Ordering::SeqCst) as *mut _));
+    if !config.launcher_enabled {
+        if let Some((id, _, _)) = current.take() {
+            unsafe {
+                let _ = UnregisterHotKey(hwnd, id);
+            }
+        }
+        hide_launcher();
+        return Ok(());
+    }
+    let (modifiers, key) = crate::launcher::hotkey(&config.launcher_hotkey)?;
+    if current.is_some_and(|(_, m, k)| m == modifiers && k == key) {
+        return Ok(());
+    }
+    let id = if current.is_some_and(|(id, _, _)| id == 0x4e01) {
+        0x4e02
+    } else {
+        0x4e01
+    };
+    unsafe {
+        RegisterHotKey(hwnd, id, HOT_KEY_MODIFIERS(modifiers) | MOD_NOREPEAT, key).map_err(
+            |_| {
+                format!(
+                    "{} уже занято. Предыдущее сочетание сохранено",
+                    config.launcher_hotkey
+                )
+            },
+        )?;
+        if let Some((old, _, _)) = current.take() {
+            let _ = UnregisterHotKey(hwnd, old);
+        }
+    }
+    *current = Some((id, modifiers, key));
+    Ok(())
+}
+fn place_launcher(app: &tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("launcher")
+        .ok_or("launcher missing")?;
+    let scale = window
+        .primary_monitor()
+        .map_err(|e| e.to_string())?
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let rc = primary_rect();
+    let width = (640.0 * scale).round().min((rc.right - rc.left) as f64) as i32;
+    let height = (448.0 * scale).round().min((rc.bottom - rc.top) as f64) as i32;
+    unsafe {
+        SetWindowPos(
+            HWND(launcher_handle()),
+            Some(HWND_TOPMOST),
+            rc.left + (rc.right - rc.left - width) / 2,
+            rc.top + ((rc.bottom - rc.top) / 3 - height / 2).max(0),
+            width,
+            height,
+            SWP_NOACTIVATE,
+        )
+        .map_err(|e| e.to_string())?;
+        round_window(HWND(launcher_handle()));
+    }
+    Ok(())
+}
+fn toggle_launcher(app: &tauri::AppHandle) -> Result<(), String> {
+    if LAUNCHER_VISIBLE.load(Ordering::SeqCst) {
+        hide_launcher();
+        return Ok(());
+    }
+    if !app
+        .state::<crate::State>()
+        .config
+        .lock()
+        .unwrap()
+        .launcher_enabled
+    {
+        return Ok(());
+    }
+    refresh_visibility()?;
+    if hidden_for_fullscreen() || crate::fullscreen::foreground_covers_bar() {
+        return Ok(());
+    }
+    hide_controls();
+    hide_menu();
+    hide_about();
+    place_launcher(app)?;
+    if crate::fullscreen::foreground_covers_bar() {
+        return Ok(());
+    }
+    *LAUNCHER_OPENED.lock().unwrap() = Some(Instant::now());
+    set_visibility(&LAUNCHER, &LAUNCHER_VISIBLE, true)?;
+    unsafe {
+        if !SetForegroundWindow(HWND(launcher_handle())).as_bool() {
+            hide_launcher();
+            return Ok(());
+        }
+    }
+    let _ = app.emit_to("launcher", "launcher-opened", ());
+    Ok(())
 }

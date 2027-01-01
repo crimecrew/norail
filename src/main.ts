@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { matrix } from './matrix';
+import { mountLauncher } from './launcher';
 import { mountMenu, mountAbout } from './surfaces';
 type Module = 'brand' | 'workspaces' | 'activeWindow' | 'rhythm' | 'cpu' | 'ram' | 'volume' | 'language' | 'clock';
 interface Config {
@@ -11,6 +12,8 @@ interface Config {
     matrixDensity: number;
     showGrid: boolean;
     reserveAppBar: boolean;
+    launcherEnabled: boolean;
+    launcherHotkey: string;
     modules: Record<'left' | 'center' | 'right', Module[]>;
 }
 interface Snapshot {
@@ -33,13 +36,14 @@ interface Bootstrap {
     error: string | null;
 }
 const params = new URLSearchParams(location.search);
-const surface = params.has('panel') ? 'panel' : params.has('menu') ? 'menu' : params.has('about') ? 'about' : 'bar';
+const surface = params.has('launcher') ? 'launcher' : params.has('panel') ? 'panel' : params.has('menu') ? 'menu' : params.has('about') ? 'about' : 'bar';
 const panel = surface === 'panel';
+let launcher: ReturnType<typeof mountLauncher> | undefined;
 let systemMenu: ReturnType<typeof mountMenu> | undefined;
 let aboutPc: ReturnType<typeof mountAbout> | undefined;
 document.documentElement.dataset.surface = surface;
 const root = document.querySelector<HTMLElement>('#app')!;
-let config: Config = { height: 36, paddingX: 12, gap: 8, theme: 'dark', matrixDensity: 2, showGrid: false, reserveAppBar: true, modules: { left: ['brand', 'workspaces'], center: ['activeWindow', 'rhythm'], right: ['cpu', 'ram', 'volume', 'language', 'clock'] } };
+let config: Config = { height: 36, paddingX: 12, gap: 8, theme: 'dark', matrixDensity: 2, showGrid: false, reserveAppBar: true, launcherEnabled: true, launcherHotkey: 'Alt+Space', modules: { left: ['brand', 'workspaces'], center: ['activeWindow', 'rhythm'], right: ['cpu', 'ram', 'volume', 'language', 'clock'] } };
 let data: Snapshot = { cpu: null, cores: [], ram: null, volume: null, muted: null, title: '', language: '', time: '', date: '', activeDesktop: null, desktopCount: 0 };
 let configPath = '';
 let saving = false;
@@ -215,7 +219,8 @@ function applyConfig(next: Config) {
     renderData();
 }
 function renderData() {
-    if (surface === 'menu' || surface === 'about')
+    if (launcher) launcher.clock(data.time);
+    if (surface === 'launcher' || surface === 'menu' || surface === 'about')
         return;
     const clockKey = `${data.time}:${config.matrixDensity}`;
     if (panel) {
@@ -268,12 +273,14 @@ function renderData() {
     }
     lastClock = clockKey;
 }
-async function surfaceCommand(name: string, args?: Record<string, unknown>) {
+async function surfaceCommand<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T> {
     if (!isTauri())
         throw new Error('Команда доступна в приложении Windows');
-    return invoke(name, args);
+    return invoke<T>(name, args);
 }
-if (panel)
+if (surface === 'launcher')
+    launcher = mountLauncher(root,surfaceCommand);
+else if (panel)
     controls();
 else if (surface === 'menu')
     systemMenu = mountMenu(root, surfaceCommand);
@@ -286,6 +293,13 @@ if (isTauri()) {
     await listen<Config>('config-changed', event => { applyConfig(event.payload); if (panel)
         message('Изменения сохраняются автоматически'); });
     await listen<string>('config-error', event => message(event.payload));
+    if (launcher) {
+        await listen('launcher-opened',() => launcher?.open());
+        await listen('launcher-closed',() => launcher?.close());
+        await listen('launcher-indexed',() => void launcher?.refresh());
+        window.addEventListener('focus',() => launcher?.focus());
+        void launcher.refresh();
+    }
     if (systemMenu) {
         await listen('menu-opened', () => systemMenu?.reset());
         await listen('menu-closed', () => systemMenu?.reset());

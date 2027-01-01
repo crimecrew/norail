@@ -2,6 +2,7 @@
 mod actions;
 mod config;
 mod fullscreen;
+mod launcher;
 mod native;
 mod pc_info;
 mod system;
@@ -158,6 +159,33 @@ fn open_config(state: tauri::State<State>) -> Result<(), String> {
 fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
+#[tauri::command]
+fn launcher_query(
+    index: tauri::State<launcher::Index>,
+    query: String,
+) -> Result<launcher::Results, String> {
+    launcher::search(&index, &query)
+}
+#[tauri::command]
+async fn launcher_activate(
+    app: tauri::AppHandle,
+    query: String,
+    id: String,
+    confirmed: bool,
+) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        launcher::activate(&handle, &query, &id, confirmed)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    app.run_on_main_thread(native::hide_launcher)
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn close_launcher(app: tauri::AppHandle) {
+    let _ = app.run_on_main_thread(native::hide_launcher);
+}
 fn worker(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let _com = system::Com::init().ok();
@@ -229,6 +257,7 @@ fn main() {
         }
     };
     let app = tauri::Builder::default()
+        .manage(launcher::Index::default())
         .manage(State {
             config: Mutex::new(config),
             snapshot: Mutex::new(system::Snapshot::default()),
@@ -237,6 +266,9 @@ fn main() {
             stop: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
+            launcher_query,
+            launcher_activate,
+            close_launcher,
             bootstrap,
             save_config,
             toggle_controls,
@@ -256,11 +288,24 @@ fn main() {
         .setup(|app| {
             native::init(app.handle()).map_err(std::io::Error::other)?;
             let c = app.state::<State>().config.lock().unwrap().clone();
-            native::apply(app.handle(), &c).map_err(std::io::Error::other)?;
+            if let Err(error) = native::apply(app.handle(), &c) {
+                report(app.handle(), error);
+            }
+            launcher::start(app.handle().clone());
             worker(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "launcher" {
+                match event {
+                    tauri::WindowEvent::Focused(false) => native::launcher_focus_lost(),
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        native::hide_launcher();
+                    }
+                    _ => {}
+                }
+            }
             if window.label() == "controls" {
                 match event {
                     tauri::WindowEvent::Focused(false) => {

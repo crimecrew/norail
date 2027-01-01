@@ -3,15 +3,96 @@
   "productName": "NORAIL",
   "version": "0.1.0",
   "identifier": "dev.norail.bar",
-  "build": {"beforeDevCommand": "npm run dev", "devUrl": "http://127.0.0.1:1420", "beforeBuildCommand": "npm run build", "frontendDist": "../dist"},
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
   "app": {
     "windows": [
-      {"label":"bar","title":"NORAIL","url":"index.html","width":1280,"height":36,"visible":false,"decorations":false,"alwaysOnTop":true,"skipTaskbar":true,"resizable":false,"shadow":false,"focus":false,"focusable":false,"backgroundColor":"#000000"},
-      {"label":"controls","title":"NORAIL — Пульт","url":"index.html?panel","width":352,"height":480,"visible":false,"decorations":false,"alwaysOnTop":true,"skipTaskbar":true,"resizable":false,"shadow":false,"focus":false,"backgroundColor":"#000000"},
-      {"label":"menu","title":"NORAIL — Меню","url":"index.html?menu","width":288,"height":480,"visible":false,"decorations":false,"alwaysOnTop":true,"skipTaskbar":true,"resizable":false,"shadow":false,"focus":false,"backgroundColor":"#141414"},
-      {"label":"about","title":"NORAIL — Об этом ПК","url":"index.html?about","width":520,"height":624,"visible":false,"decorations":false,"alwaysOnTop":true,"skipTaskbar":true,"resizable":false,"shadow":false,"focus":false,"backgroundColor":"#141414"}
+      {
+        "label": "bar",
+        "title": "NORAIL",
+        "url": "index.html",
+        "width": 1280,
+        "height": 36,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false,
+        "focusable": false,
+        "backgroundColor": "#000000"
+      },
+      {
+        "label": "controls",
+        "title": "NORAIL — Пульт",
+        "url": "index.html?panel",
+        "width": 352,
+        "height": 480,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false,
+        "backgroundColor": "#000000"
+      },
+      {
+        "label": "menu",
+        "title": "NORAIL — Меню",
+        "url": "index.html?menu",
+        "width": 288,
+        "height": 480,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false,
+        "backgroundColor": "#141414"
+      },
+      {
+        "label": "about",
+        "title": "NORAIL — Об этом ПК",
+        "url": "index.html?about",
+        "width": 520,
+        "height": 624,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false,
+        "backgroundColor": "#141414"
+      },
+      {
+        "label": "launcher",
+        "title": "NORAIL — Поиск",
+        "url": "index.html?launcher",
+        "width": 640,
+        "height": 448,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false,
+        "backgroundColor": "#141414"
+      }
     ],
-    "security": {"csp":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420"}
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420"
+    }
   },
-  "bundle": {"active":false}
+  "bundle": {
+    "active": false
+  }
 }

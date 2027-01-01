@@ -7,8 +7,22 @@
   "showGrid": false,
   "reserveAppBar": true,
   "modules": {
-    "left": ["brand", "workspaces"],
-    "center": ["activeWindow", "rhythm"],
-    "right": ["cpu", "ram", "volume", "language", "clock"]
-  }
+    "left": [
+      "brand",
+      "workspaces"
+    ],
+    "center": [
+      "activeWindow",
+      "rhythm"
+    ],
+    "right": [
+      "cpu",
+      "ram",
+      "volume",
+      "language",
+      "clock"
+    ]
+  },
+  "launcherEnabled": true,
+  "launcherHotkey": "Alt+Space"
 }
