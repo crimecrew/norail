@@ -1,73 +1,59 @@
 # NORAIL
 
-Верхняя системная панель для Windows 11. Rust, Tauri v2, Win32 API и TypeScript без UI-фреймворка. Интерфейс Nothing OS: тёмная и светлая темы, локальный JetBrains Mono и SVG-матрица из круглых точек. Без теней, размытия и анимаций.
+Monochrome top status bar for Windows 11 inspired by Nothing OS.
+Built with Rust, Tauri v2, Win32 API, and TypeScript. No Python runtime, no blur, no shadows, no animations.
 
-## Возможности
+## Visual System
 
-- Три настраиваемые зоны: рабочие столы, активное окно, загрузка CPU по ядрам, RAM, громкость, раскладка и часы.
-- Скрытие в полноэкранных и borderless-окнах с временным освобождением AppBar. Alt+Tab, «Пуск», поиск и рабочий стол исключены из определения игр.
-- Мини-пульт по нажатию на часы: тема, сетка, плотность матрицы и резерв рабочей области.
-- Системное меню слева: настройки Windows, Microsoft Store, Диспетчер задач, конфиг и управление сеансом. Перезагрузка, выключение и выход из сеанса подтверждаются внутри меню.
-- Перетаскиваемое окно «Об этом ПК» с данными WMI, DXGI и реестра Windows.
-- Автоматическое чтение сохранённого config.json без перезапуска.
+- Dark theme (default): `#000000` bar, `#141414` surfaces, `1px solid #2C2C2E` borders, `#F5F5F7` text
+- Light theme: `#F4F4F6` bar, `#FFFFFF` surfaces, `1px solid #E5E5EA` borders, `#111111` text
+- Single accent: `#D71921` (active workspace, mute indicator, active toggles, power confirmations)
+- Typography: circular dot-matrix SVG grid for clock and large numbers, local `JetBrains Mono` for labels
 
-## Требования
+## Features
 
-Windows 11 x64, WebView2 Runtime, Node.js 22.12+, Rust stable MSVC и Visual Studio Build Tools с компонентами Desktop development with C++ и Windows 11 SDK.
+- Frameless always-on-top bar (`36 px` default) excluded from `Alt + Tab` and taskbar
+- Screen edge reservation via `SHAppBarMessage` with cleanup on exit
+- Auto-hide in fullscreen and borderless games via direct Win32 `ShowWindow` (`SW_HIDE` / `SW_SHOWNA`), ignoring `Alt + Tab` and Windows shell overlays
+- Live system data via Win32 / Core Audio: workspaces, foreground window title, CPU rhythm bars, CPU/RAM usage, volume and click-to-mute, keyboard layout (`RU` / `EN`), clock
+- Left system menu (MyDockFinder-style groups): About This PC window with real hardware info, Settings, Microsoft Store, Task Manager, config editor, Sleep, Restart, Shut Down, Lock, Sign Out
+- Right clock popover: Dark/Light theme, `24 px` background grid toggle, matrix density (`1` / `2` / `3`), AppBar reservation toggle, open `config.json`, exit
+- Hot reload on `config.json` save
 
-## Разработка
+## Config
 
-~~~powershell
-npm ci
-npm run dev:app
-~~~
+Place `config.json` next to the executable (or in the project root in dev mode):
 
-Приложение читает config.json из корня проекта. Команда npm run dev запускает только веб-часть; реальные системные данные доступны через нативное приложение.
+```json
+{
+  "height": 36,
+  "paddingX": 12,
+  "gap": 8,
+  "theme": "dark",
+  "matrixDensity": 3,
+  "showGrid": true,
+  "reserveAppBar": true,
+  "modules": {
+    "left": ["brand", "workspaces"],
+    "center": ["activeWindow", "rhythm"],
+    "right": ["cpu", "ram", "volume", "language", "clock"]
+  }
+}
+```
 
-## Сборка
+## Build & Run
 
-~~~powershell
-npm run build:app
-~~~
+Requirements: Windows 11, Node.js, Rust toolchain, WebView2 runtime, Visual Studio C++ Build Tools.
 
-Готовый переносимый комплект: out/release/norail.exe и config.json рядом с ним. Фронтенд и шрифт встроены в exe. WebView2 Runtime устанавливается отдельно. Бинарник не подписан. Перед повторной сборкой сохраните пользовательский config.json: скрипт выпуска копирует стандартную конфигурацию из корня проекта.
+```bash
+npm install
+npm run tauri dev
+```
 
-## Конфигурация
+Release binary:
 
-| Поле | Значение |
-|---|---|
-| height | Высота 32–64 DIP, кратно 4; стандарт 36 |
-| paddingX | Горизонтальный отступ 0–48, кратно 4 |
-| gap | Зазор 0–24, кратно 4 |
-| theme | dark или light |
-| matrixDensity | 1, 2 или 3; размеры часов сохраняются |
-| showGrid | Тонкая сетка 24 px |
-| reserveAppBar | Резерв верхней полосы рабочей области |
-| modules.left / center / right | Упорядоченные списки модулей |
+```bash
+npm run tauri build
+```
 
-Модули: brand, workspaces, activeWindow, rhythm, cpu, ram, volume, language, clock. Часы должны присутствовать в одной из зон; логотип системного меню всегда закреплён слева. Неизвестные поля, повторные и неизвестные модули отклоняются. Невалидный файл сохраняет последнюю рабочую конфигурацию.
-
-Бар занимает основной монитор; размеры учитывают масштаб Windows. При конкурирующих AppBar расположение согласует Explorer. При штатном выходе резерв снимается. Переключение рабочих столов использует существующие столы Windows; новые столы приложение не создаёт.
-
-Меню и пульт закрываются по Escape и потере фокуса. Системное меню также закрывается по клику мимо или повторному нажатию на логотип. Окно «Об этом ПК» закрывается красной точкой или Escape.
-
-## Проверка
-
-~~~powershell
-npm run build
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
-~~~
-
-Команды Cargo выполняются в Developer PowerShell for Visual Studio. Нативные проверки требуют собранного out/release/norail.exe и установленного Edge/WebView2:
-
-~~~powershell
-node scripts/fullscreen-smoke.mjs
-node scripts/system-menu-smoke.mjs
-~~~
-
-Эти сценарии проверяют локальные тестовые окна, меню, характеристики, темы и резерв AppBar. Они не выполняют сон, блокировку, выключение, перезапуск или завершение сеанса. Результаты сохраняются в игнорируемой папке out/. Параметр --diagnostics выводит JSON с реальными системными данными без открытия интерфейса; такие данные не следует публиковать без проверки.
-
-## Шрифт
-
-JetBrains Mono распространяется по SIL Open Font License. Текст лицензии сохранён в public/fonts/OFL.txt.
+Output executable is placed in `src-tauri/target/release/`.
