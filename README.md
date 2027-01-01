@@ -1,6 +1,6 @@
 # NORAIL
 
-Monochrome top status bar for Windows 11 inspired by Nothing OS and YASB.
+Monochrome top status bar for Windows 11 inspired by Nothing OS.
 Built with Rust, Tauri v2, Win32 API, and TypeScript. No Python runtime, no blur, no shadows, no animations.
 
 ## Visual System
